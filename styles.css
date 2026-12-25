@@ -163,3 +163,7 @@ body{word-break:keep-all;overflow-wrap:break-word}
 .refs summary::after{content:"펼치기 ▾";color:var(--acc);font-size:13px}
 .refs[open] summary::after{content:"접기 ▴"}
 .chip,.pick button,.btn.sm,.slrow input[type=range]{min-height:44px}
+/* 홈: 오늘 챙길 것 두 칸 (v1.3.1) */
+#daily{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:12px}
+#daily>*{grid-column:1/-1}
+#daily>.row{grid-column:auto;min-height:48px}

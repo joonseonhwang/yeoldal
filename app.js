@@ -3,7 +3,7 @@
 // 기록은 이 기기의 IndexedDB에 저장한다. '부부 공유'를 켠 경우에만 사용자가 만든 Firebase 실시간 데이터베이스로 기록을 보낸다.
 // 주별 안내·검사 시기 내용과 그 출처는 data.js 참고.
 'use strict';
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 const DB_NAME = 'yeoldal-note';
 const STORES = ['profile', 'weights', 'events', 'diary', 'kicks', 'contractions', 'checks'];
 const DAY = 86400000;
@@ -641,6 +641,8 @@ function vHome() {
     ? `<div class="note">${tr ? `오늘(${g.w}주 ${g.d}일) 권장 <b>${kg1(gd.base + tr[0])}~${kg1(gd.base + tr[1])}kg</b> · ` : ''}임신 전 BMI ${kg1(gd.bmi)} ${gd.c.name} · 출산 무렵 목표 ${kg1(gd.base + gd.c.total[0])}~${kg1(gd.base + gd.c.total[1])}kg (${STDS[stdKey()].name} 기준)</div>`
     : `<div class="note">설정에서 키와 임신 전 몸무게를 넣으면 주수별 권장 범위를 보여줘요.</div>`) + `</div>`;
   o += `<div class="card"><h2>빠른 기록</h2><div class="btns"><button class="btn" data-act="d-add">일기·증상</button><button class="btn" data-act="go-kick">태동 세기</button><button class="btn" data-act="go-con">진통 재기</button></div></div>`;
+  const lb = S.meta.lastBackup, ago = lb && dnum(today) - dnum(iso(new Date(lb)));
+  o += `<div class="card"><h2>백업 <button class="add" data-act="export">지금 백업 ›</button></h2><div class="sub" id="lastbk">마지막 백업: <b class="${lb && ago <= 14 ? '' : 'bad'}">${!lb ? '아직 없어요' : ago ? ago + '일 전' : '오늘'}</b></div></div>`;
   return o;
 }
 
