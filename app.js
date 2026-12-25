@@ -3,7 +3,7 @@
 // 기록은 이 기기의 IndexedDB에 저장한다. '부부 공유'를 켠 경우에만 사용자가 만든 Firebase 실시간 데이터베이스로 기록을 보낸다.
 // 주별 안내·검사 시기 내용과 그 출처는 data.js 참고.
 'use strict';
-const APP_VERSION = '1.2.5';
+const APP_VERSION = '1.2.6';
 const DB_NAME = 'yeoldal-note';
 const STORES = ['profile', 'weights', 'events', 'diary', 'kicks', 'contractions', 'checks'];
 const DAY = 86400000;
@@ -48,7 +48,7 @@ function ga(ds = iso()) {
 }
 const gaLabel = ds => { const g = ga(ds); return g && g.days >= 0 && g.days < 301 ? `${g.w}주 ${g.d}일` : ''; };
 const curWeek = () => { const g = ga(); return g ? Math.max(4, Math.min(40, g.w)) : 4; };
-const weekData = w => { const r = WEEKS.find(x => x[0] === w); return r && { w: r[0], size: r[1], len: r[2], wt: r[3], baby: r[4], mom: r[5], todo: r[6] }; };
+const weekData = w => { const r = WEEKS.find(x => x[0] === w); return r && { w: r[0], size: r[1], len: r[2], wt: r[3] && FETAL[w] * 1000, baby: r[4], mom: r[5], todo: r[6] }; };
 const trimester = w => w < 14 ? '임신 초기' : w < 28 ? '임신 중기' : '임신 후기';
 /* ---------- 체중 가이드 (baekdo 앱 계산 방식, data.js의 STDS·FETAL·HY) ---------- */
 function catIn(key, bmi) { const s = STDS[key]; let i = 0; while (i < 3 && bmi >= s.cuts[i]) i++; return { name: s.names[i], total: s.totals[i], first: s.first[i] }; }
@@ -575,10 +575,12 @@ function installBanner() {
     ? `<button class="btn sm pri" data-act="install" style="margin-top:8px">설치</button>`
     : `메뉴(⋮) → 'Chrome에서 열기' → '홈 화면에 추가' → '설치'`) + `</div>`;
 }
+// 원인·이유 한 줄: w = [이유, 출처 키[]]
+const whyLine = w => w ? `<div class="why"><b>왜?</b> ${h(w[0])}${w[1] && !w[1].length ? ' <small>(일반 지식)</small>' : ''}</div>` : '';
 const chkBtn = (on, act, id) => `<button class="chk ${on ? 'on' : ''}" data-act="${act}" data-id="${h(id)}" aria-label="완료 표시">✓</button>`;
 function todoRows(w) {
   return weekData(w).todo.map((t, i) => { const id = `w${w}_${i}`, on = ck(id)?.done;
-    return `<div class="row ${on ? 'done' : ''}" data-act="check" data-id="${id}">${chkBtn(on, 'check', id)}<div class="mid"><div class="nm">${h(t)}</div></div></div>`; }).join('');
+    return `<div class="row ${on ? 'done' : ''}" data-act="check" data-id="${id}">${chkBtn(on, 'check', id)}<div class="mid"><div class="nm">${h(t)}</div>${whyLine(TODO_WHY[t])}</div></div>`; }).join('');
 }
 function examState(x) {
   const g = ga(); if (!g || x.from == null) return { st: '', range: '' };
@@ -633,16 +635,20 @@ function vHome() {
 function vWeek() {
   const cw = curWeek(), w = UI.week ?? cw, W = weekData(w), has = !!prof().dueDate;
   const exams = EXAMS.filter(x => x.from != null && x.from < (w + 1) * 7 && x.to >= w * 7);
+  const mw = MOM_WHY[w].map(k => WHY[k]);
+  const refs = [...new Set([...mw.flatMap(x => x[2]), ...[...W.todo.map(t => TODO_WHY[t]), ...exams.map(x => EXAM_WHY[x.id]), ...WARN_WHY].flatMap(x => x[1])])];
   return `<div class="chips" id="wchips">${WEEKS.map(x => `<button class="chip ${x[0] === w ? 'on' : ''} ${has && x[0] === cw ? 'cur' : ''}" data-act="week" data-id="${x[0]}">${x[0]}주</button>`).join('')}</div>
     <div class="card hero"><div class="sub">${trimester(w)}${has ? ` · ${fmtD(fromNum(lmpNum() + w * 7))} ~ ${fmtD(fromNum(lmpNum() + w * 7 + 6))}` : ''}${has && w === cw ? ' · <b class="acc">이번 주</b>' : ''}</div>
       <div class="big">${w}주차</div><div>아기 크기: <b>${h(W.size)}</b>${W.len ? ` · 약 ${W.len}cm, ${W.wt >= 1000 ? kg1(W.wt / 1000) + 'kg' : W.wt + 'g'}` : ''}</div>
-      <div class="note">크기·무게는 참고용 대략값이에요. 실제는 초음파 측정값이 기준이고 개인차가 커요.</div></div>
-    <div class="card"><div class="lbl" style="margin-top:0">아기</div><div>${h(W.baby)}</div><div class="lbl">엄마</div><div>${h(W.mom)}</div></div>
+      <div class="note">크기·무게는 참고용 대략값이에요. 실제는 초음파 측정값이 기준이고 개인차가 커요.</div><button class="btn danger" data-act="warn-go">바로 병원에 연락할 증상 보기 ›</button></div>
+    <div class="card"><div class="lbl" style="margin-top:0">아기</div><div>${h(W.baby)}</div>${whyLine([BABY_WHY[w]])}<div class="lbl">엄마</div><div>${h(W.mom)}</div>${mw.map(x => `<div class="why ${x[0].startsWith('바로 병원') ? 'alert' : ''}"><b>${h(x[0])}</b><br>${h(x[1]).replace(/ (?=[②-⑨])/g, '<br>')}${x[2].length ? '' : ' <small>(일반 지식)</small>'}</div>`).join('')}</div>
     <div class="card"><h2>이번 주 할 일</h2>${todoRows(w)}</div>
-    ${exams.length ? `<div class="card"><h2>이 시기 검사·접종</h2>${exams.map(x => `<div class="row" data-act="go-cal"><div class="mid"><div class="nm">${h(x.name)}</div><div class="sub">${h(x.desc)}</div></div></div>`).join('')}<div class="note">${VISIT_RULE}</div></div>` : ''}
+    ${exams.length ? `<div class="card"><h2>이 시기 검사·접종</h2>${exams.map(x => `<div class="row" data-act="go-cal"><div class="mid"><div class="nm">${h(x.name)}</div><div class="sub">${h(x.desc)}</div>${whyLine(EXAM_WHY[x.id])}</div></div>`).join('')}<div class="note">${VISIT_RULE}</div></div>` : ''}
+    <div class="card" id="warn"><h2 class="bad">이럴 땐 바로 병원에 연락하세요</h2><ul class="plain">${WARN.map((x, i) => `<li>${h(x)}${whyLine(WARN_WHY[i])}</li>`).join('')}</ul>
+      <div class="note">이 앱의 안내는 일반적인 참고 정보예요. 진료·검사 일정과 판단은 담당 의사 안내가 우선이에요.</div></div>
     <div class="btns"><button class="btn" data-act="week" data-id="${Math.max(4, w - 1)}">‹ 이전 주</button><button class="btn" data-act="week" data-id="${Math.min(40, w + 1)}">다음 주 ›</button></div>
-    <div class="card" style="margin-top:12px"><h2 class="bad">이럴 땐 바로 병원에 연락하세요</h2><ul class="plain">${WARN.map(x => `<li>${h(x)}</li>`).join('')}</ul>
-      <div class="note">이 앱의 안내는 일반적인 참고 정보예요. 진료·검사 일정과 판단은 담당 의사 안내가 우선이에요.</div></div>`;
+    <details class="card refs"><summary>이번 주 설명의 근거 자료 ${refs.length}개</summary><ul class="plain sub">${refs.map(k => `<li><a href="${REFS[k][1]}" target="_blank" rel="noopener">${h(REFS[k][0])}</a></li>`).join('')}</ul>
+      <div class="note">아기 변화의 이유와 여기에 자료가 없는 설명은 일반 의학 지식으로 쓴 것이에요. 논문은 대부분 초록까지만 확인했어요.</div></details>`;
 }
 
 /* ---------- 기록: 몸무게 / 일기 / 태동 / 진통 ---------- */
@@ -676,41 +682,42 @@ function chartSvg(gd, logs, cw) {
       <text x="${f1(x(cw) + (r ? -4 : 4))}" y="${H - pb - 5}" text-anchor="${r ? 'end' : 'start'}" style="fill:#ff9db0;font-weight:700">오늘</text>
       <circle cx="${f1(x(cw))}" cy="${f1(y(base + (tr[0] + tr[1]) / 2))}" r="3" fill="#1f1b27" stroke="#ff9db0" stroke-width="1.5"/>`;
   }
+  o += '<g id="wcur"></g>';
   const pts = logs.filter(l => l.w <= 40);
   if (pts.length > 1) o += `<polyline points="${pts.map(l => f1(x(l.w)) + ',' + f1(y(l.kg))).join(' ')}" fill="none" stroke="#ff9db0" stroke-width="1.5" stroke-linejoin="round" opacity=".75"/>`;
   o += pts.map(l => `<circle cx="${f1(x(l.w))}" cy="${f1(y(l.kg))}" r="4.2" fill="#ff9db0" stroke="#1f1b27" stroke-width="1.5"/>`).join('');
-  return o + '<g id="wcur"></g></svg>';
+  return o + '</svg>';
 }
-// 선택 주수(UI.selW)에 따라 바뀌는 부분
+// 선택 주수에 따라 바뀌는 부분. UI.selW가 null이면 오늘(소수, 21주 5일 = 21.71), 직접 고르면 정수
+const todayW = () => { const g = ga(); return g && g.days >= 0 && g.days <= 294 ? Math.min(40, g.days / 7) : 20; };
 function updSel() {
   const gd = guide(); if (!gd || !gx || !$('#wcur')) return;
-  const { base, c } = gd, w = UI.selW, r = range(w, c), md = (r[0] + r[1]) / 2, { x, y } = gx;
-  const cx = x(w), yU = y(base + r[1]), yL = y(base + r[0]), yM = y(base + md), right = w < 30, bw = 46;
-  const bx = right ? cx + 6 : cx - bw - 6; let by = yU - 26; if (by < G.pt + 2) by = yL + 8;
-  $('#wcur').innerHTML = `<line x1="${f1(cx)}" x2="${f1(cx)}" y1="${G.pt}" y2="${G.H - G.pb}" stroke="#8fb8ff" stroke-width="1.3" opacity=".85"/>
+  const { base, c } = gd, w = UI.selW ?? todayW(), r = range(w, c), md = (r[0] + r[1]) / 2, { x, y } = gx, lab = w % 1 ? wd(w) : w + '주';
+  const cx = x(w), yU = y(base + r[1]), yL = y(base + r[0]), yM = y(base + md), right = w < 30, bw = 66, g = ga(), cw = g && g.days >= 0 && g.days <= 294 ? g.days / 7 : null;
+  const bx = right ? cx + 6 : cx - bw - 6; let by = yU - 26; if (by < G.pt + 2 || w > 33) by = yL + 8;
+  $('#wcur').innerHTML = `${w === cw ? '' : `<line x1="${f1(cx)}" x2="${f1(cx)}" y1="${G.pt}" y2="${G.H - G.pb}" stroke="#8fb8ff" stroke-width="1.3" opacity=".85"/>`}
     <rect x="${f1(cx - 4)}" y="${f1(yU)}" width="8" height="${f1(Math.max(1.5, yL - yU))}" rx="2" fill="#8fb8ff" opacity=".35"/>
     <circle cx="${f1(cx)}" cy="${f1(yM)}" r="4" fill="#8fb8ff" stroke="#1f1b27" stroke-width="1.5"/>
-    <rect x="${f1(bx)}" y="${f1(by)}" width="${bw}" height="18" rx="9" fill="#8fb8ff"/><text x="${f1(bx + bw / 2)}" y="${f1(by + 13)}" text-anchor="middle" style="fill:#15121a;font-weight:700">${kg1(base + md)}</text>`;
-  $('#wsel').innerHTML = `<div class="sub">${w}주 권장 체중</div><div class="big">${kg1(base + r[0])} ~ ${kg1(base + r[1])} kg</div><div class="sub">임신 전 +${kg1(r[0])}~${kg1(r[1])}kg · 중앙 ${kg1(base + md)}kg</div>`;
-  $('#wsl').value = w;
-  const g = ga(), cw = g && g.days >= 0 && g.days <= 294 ? g.days / 7 : null;
-  $('#wtoday').classList.toggle('on', cw != null && w === Math.min(40, Math.round(cw)));
-  const near = wlogs().filter(l => Math.abs(l.w - w) < 0.5), l = near[near.length - 1];
-  let s1 = '<span class="sub">이 주수에는 기록이 없어요</span>', s2 = '';
+    <rect x="${f1(bx)}" y="${f1(by)}" width="${bw}" height="18" rx="9" fill="#8fb8ff"/><text x="${f1(bx + bw / 2)}" y="${f1(by + 13)}" text-anchor="middle" style="fill:#15121a;font-weight:700">중앙 ${kg1(base + md)}</text>`;
+  $('#wsel').innerHTML = `<div class="sub">${lab} 권장 체중</div><div class="big">${kg1(base + r[0])} ~ ${kg1(base + r[1])} kg</div><div class="sub">임신 전 +${kg1(r[0])}~${kg1(r[1])}kg · 중앙 ${kg1(base + md)}kg</div>`;
+  $('#wsl').value = Math.floor(w);
+  $('#wtoday').classList.toggle('on', cw != null && w === Math.min(40, cw));
+  const logs = wlogs(), l = logs.filter(l => Math.min(40, Math.floor(l.w)) === Math.floor(w)).pop(), prev = logs.filter(l => l.w < w).pop();
+  let s1 = `<span class="sub">이 주수에는 기록이 없어요${prev ? ` · 직전 기록 ${wd(prev.w)} ${kg1(prev.kg)}kg` : ''}</span>`, s2 = '';
   if (l) { const s = statusOf(l.kg, l.w, base, c), lr = range(Math.min(l.w, 40), c); s1 = `<i class="lg" style="background:#ff9db0"></i>${wd(l.w)} 기록 <b>${kg1(l.kg)}kg</b> · <b class="${s.cls}">${s.txt}</b> · 중앙 대비 ${sg(l.kg - base - (lr[0] + lr[1]) / 2)}`; }
-  if (cw != null && cw <= 40) { const tr = range(cw, c); s2 = `<i class="lg" style="border:1.5px dashed #ff9db0"></i>오늘 ${g.w}주 ${g.d}일 정상 ${kg1(base + tr[0])}~${kg1(base + tr[1])}kg · 중앙 <b>${kg1(base + (tr[0] + tr[1]) / 2)}kg</b>`; }
+  if (cw != null && cw <= 40) { const tr = range(cw, c); s2 = `<i class="lg" style="border:1.5px dashed #ff9db0"></i>오늘 ${g.w}주 ${g.d}일 권장 ${kg1(base + tr[0])}~${kg1(base + tr[1])}kg · 중앙 <b>${kg1(base + (tr[0] + tr[1]) / 2)}kg</b>`; }
   $('#wst').innerHTML = `<div>${s1}</div><div>${s2 || '&nbsp;'}</div>`;
   // 무게 구성
   const p = comp(w), rest = Math.max(0, md - p.baby - p.pla - p.mat), parts = [[p.baby, '#ff9db0', '아기'], [p.pla, '#e9a23b', '태반·양수'], [p.mat, '#b9a7f0', '자궁·혈액 등'], [rest, '#8fb8ff', '엄마 순수']];
   const tot = Math.max(0.001, parts.reduce((a, b) => a + b[0], 0));
-  $('#wcomp').innerHTML = `<div class="sub">${w}주 · 권장 중앙 +${kg1(md)}kg 기준</div><div class="cbar">${parts.map(q => `<i style="width:${q[0] / tot * 100}%;background:${q[1]}"></i>`).join('')}</div>
+  $('#wcomp').innerHTML = `<div class="sub">${lab} · 권장 중앙 +${kg1(md)}kg 기준</div><div class="cbar">${parts.map(q => `<i style="width:${q[0] / tot * 100}%;background:${q[1]}"></i>`).join('')}</div>
     <div class="clg">${parts.map(q => `<span><i class="lg" style="background:${q[1]}"></i>${q[2]} ${fw(q[0])}</span>`).join('')}</div>` +
     (l ? `<div class="note">${wd(l.w)} 기록 <b>${kg1(l.kg)}kg</b> − 임신 관련 ${kg1(pregKg(l.w))}kg = 순수 몸무게 <b>${kg1(l.kg - pregKg(l.w))}kg</b> (임신 전 대비 ${sg(l.kg - pregKg(l.w) - base)}kg)</div>` : '');
   $('#wtbl').innerHTML = '<tr><th>주수</th><th>권장 증가</th><th>권장 체중</th></tr>' + [4, 8, 12, 16, 20, 24, 28, 32, 36, 40].map(t => { const q = range(t, c);
     return `<tr class="${Math.abs(t - w) < 2 ? 'cur' : ''}"><td>${t}주</td><td>+${kg1(q[0])}~${kg1(q[1])}</td><td>${kg1(base + q[0])}~${kg1(base + q[1])}</td></tr>`; }).join('');
 }
-function setSelW(w) { w = Math.max(0, Math.min(40, Math.round(w))); if (w !== UI.selW) { UI.selW = w; updSel(); } }
-function weekFromEvent(e) { const r = $('#wchart').getBoundingClientRect(), xx = (e.clientX - r.left) / (r.width / G.W); return (xx - G.pl) / (G.W - G.pl - G.pr) * 40; }
+function setSelW(w) { w = Math.max(0, Math.min(40, w)); if (w !== UI.selW) { UI.selW = w; updSel(); } }
+function weekFromEvent(e) { const r = $('#wchart').getBoundingClientRect(), xx = (e.clientX - r.left) / (r.width / G.W); return Math.round((xx - G.pl) / (G.W - G.pl - G.pr) * 40); }
 function stdChips() {
   return `<div class="pick std">${[['auto', '자동'], ...Object.keys(STDS).map(k => [k, STDS[k].name])].map(([k, n]) => `<button type="button" class="${stdSel() === k ? 'on' : ''}" data-act="std" data-id="${k}">${n}</button>`).join('')}</div><div class="note">${h(stdNote())}</div>`;
 }
@@ -718,7 +725,7 @@ function weightRows(gd) {
   const ls = wlogs(), byId = new Map(ls.map(l => [l.id, l])), ws = [...S.weights].sort((a, b) => b.date.localeCompare(a.date));
   return ws.map(r => { const l = byId.get(r.id); let info = '';
     if (gd && l) { const { base, c } = gd, s = statusOf(l.kg, l.w, base, c), lr = range(Math.min(l.w, 40), c), md = base + (lr[0] + lr[1]) / 2;
-      info = `<div class="sub"><b class="${s.cls}">${s.txt}</b> · 정상 ${kg1(base + lr[0])}~${kg1(base + lr[1])}kg · 중앙 대비 ${sg(l.kg - md)}</div><div class="sub">아기 약 ${fw(comp(l.w).baby)} · 순수 몸무게 ${kg1(l.kg - pregKg(l.w))}kg (${sg(l.kg - pregKg(l.w) - base)})</div>`; }
+      info = `<div class="sub"><b class="${s.cls}">${s.txt}</b> · 권장 ${kg1(base + lr[0])}~${kg1(base + lr[1])}kg · 중앙 대비 ${sg(l.kg - md)}</div><div class="sub">아기 약 ${fw(comp(l.w).baby)} · 순수 몸무게 ${kg1(l.kg - pregKg(l.w))}kg (${sg(l.kg - pregKg(l.w) - base)})</div>`; }
     return `<div class="row" data-act="edit" data-store="weights" data-id="${h(r.id)}"><div class="mid"><div class="nm">${fmtD(r.date)} <span class="sub">${l ? wd(l.w) : gaLabel(r.date)}</span></div>${info}${r.note ? `<div class="sub">${h(r.note)}</div>` : ''}</div>
       <div class="amt">${kg1(r.kg)}kg<small>${gd ? '임신 전 ' + sg(r.kg - gd.base) : ''}</small></div></div>`; }).join('') || '<div class="empty">오른쪽 위 ＋ 버튼으로 기록하세요</div>';
 }
@@ -730,13 +737,12 @@ function vWeight() {
     <button class="btn pri" data-act="profile">키·임신 전 몸무게 입력</button><button class="btn" data-act="bd-import">체중 가이드 앱 기록 가져오기</button></div>
     <div class="card"><h2>기록 <small>${S.weights.length}개</small></h2>${weightRows(null)}</div>`;
   const { base, c, bmi } = gd, g = ga(), cw = g.days >= 0 && g.days <= 294 ? g.days / 7 : null;
-  if (UI.selW == null) UI.selW = cw == null ? 20 : Math.min(40, Math.round(cw));
   return `<div class="card"><h2>권장 기준</h2>${stdChips()}</div>
     <div class="tiles"><div><span>임신 전 BMI</span><b>${kg1(bmi)}</b><small>${h(c.name)}</small></div>
       <div><span>총 권장 증가</span><b>${c.total[0] === 0 ? c.total[1] + 'kg↓' : '+' + c.total[0] + '~' + c.total[1]}</b><small>kg</small></div>
       <div><span>출산 무렵 목표</span><b>${kg1(base + c.total[0])}~${kg1(base + c.total[1])}</b><small>kg</small></div></div>
     <div class="card"><div id="wsel"></div>${chartSvg(gd, ls, cw)}
-      <div class="slrow"><input type="range" id="wsl" min="0" max="40" step="1" value="${UI.selW}" aria-label="주수 선택">${cw != null && cw <= 40 ? `<button class="btn sm" id="wtoday" data-act="w-today">오늘</button>` : '<span id="wtoday"></span>'}</div>
+      <div class="slrow"><input type="range" id="wsl" min="0" max="40" step="1" value="${Math.floor(UI.selW ?? todayW())}" aria-label="주수 선택">${cw != null && cw <= 40 ? `<button class="btn sm" id="wtoday" data-act="w-today">오늘</button>` : '<span id="wtoday"></span>'}</div>
       <div id="wst" class="wst"></div>
       <div class="note">그래프를 누르거나 밀면 주수를 고를 수 있어요 · 파란 띠: 권장 범위 · 분홍 점: 내 기록</div></div>
     <div class="card"><h2>무게 구성</h2><div id="wcomp"></div><div class="note">아기: Hadlock 50백분위 · 태반·양수, 자궁·유방·혈액·체액: Hytten 값. 순수 몸무게 = 기록 체중 − 임신으로 늘어난 무게(추정)</div></div>
@@ -751,7 +757,7 @@ function summaryText() {
   const { base, c, bmi } = gd, g = ga(), t = new Date(), ls = wlogs();
   const L = [`[임신 체중 요약] ${t.getFullYear()}.${t.getMonth() + 1}.${t.getDate()}${g.days >= 0 && g.days <= 294 ? ` · ${g.w}주 ${g.d}일` : ''}`];
   L.push(`임신 전 ${kg1(base)}kg · BMI ${kg1(bmi)} ${c.name} (${STDS[stdKey()].name}${stdSel() === 'auto' ? ', 상한 최소 자동' : ''} 기준)`);
-  if (g.days >= 0 && g.days <= 280) { const r = range(g.days / 7, c); L.push(`오늘 정상 범위 ${kg1(base + r[0])}~${kg1(base + r[1])}kg (중앙 ${kg1(base + (r[0] + r[1]) / 2)}kg)`); }
+  if (g.days >= 0 && g.days <= 280) { const r = range(g.days / 7, c); L.push(`오늘 권장 범위 ${kg1(base + r[0])}~${kg1(base + r[1])}kg (중앙 ${kg1(base + (r[0] + r[1]) / 2)}kg)`); }
   const l = ls[ls.length - 1];
   if (l) { const s = statusOf(l.kg, l.w, base, c), lr = range(Math.min(l.w, 40), c);
     L.push(`최근 ${wd(l.w)} ${kg1(l.kg)}kg → ${s.txt} (임신 전 ${sg(l.kg - base)}kg, 중앙 대비 ${sg(l.kg - base - (lr[0] + lr[1]) / 2)})`);
@@ -783,11 +789,11 @@ function makeSummaryImage() {
     font(96, 700, SERIF); txt(kg1(last.kg), 104, 400, C.ink);
     const wk = g.measureText(kg1(last.kg)).width; font(40, 500); txt('kg', 114 + wk, 400, C.muted);
     font(30, 600); const pw = g.measureText(st.txt).width + 48; rr(104, 428, pw, 56, 28, col); txt(st.txt, 104 + pw / 2, 467, '#fff', 'center');
-    font(28, 500); txt(`정상 ${kg1(base + lr[0])}~${kg1(base + lr[1])}kg · 중앙 대비 ${sg(last.kg - base - (lr[0] + lr[1]) / 2)}`, 104 + pw + 20, 466, C.muted);
+    font(28, 500); txt(`권장 ${kg1(base + lr[0])}~${kg1(base + lr[1])}kg · 중앙 대비 ${sg(last.kg - base - (lr[0] + lr[1]) / 2)}`, 104 + pw + 20, 466, C.muted);
   } else { font(34, 500); txt('아직 기록이 없어요', 104, 360, C.muted); }
   if (cw != null && cw <= 40) {
     const tr = range(cw, c);
-    font(26, 500); txt('오늘 정상 범위', W - 104, 292, C.muted, 'right');
+    font(26, 500); txt('오늘 권장 범위', W - 104, 292, C.muted, 'right');
     font(44, 700); txt(`${kg1(base + tr[0])}~${kg1(base + tr[1])}`, W - 104, 350, C.accent, 'right');
     font(26, 500); txt(`중앙 ${kg1(base + (tr[0] + tr[1]) / 2)}kg`, W - 104, 392, C.muted, 'right');
   }
@@ -903,7 +909,7 @@ function vKick() {
     ? `<div class="kick"><div class="count">${k.count}<span class="sub"> 번</span></div><div class="sub">경과 <b data-el="${k.start}">${mmss(Date.now() - k.start)}</b></div>
        <button class="kickbtn" data-act="kick-tap">움직였어요!</button></div><div class="btns"><button class="btn" data-act="kick-cancel">취소</button><button class="btn pri" data-act="kick-save">끝내고 저장</button></div>`
     : `<p class="sub">편하게 눕거나 앉아서 시작을 누르고, 아기가 움직일 때마다 버튼을 누르세요.</p><button class="btn pri" data-act="kick-start">세기 시작</button>`) +
-    `<div class="note">보통 임신 28주 이후에 세고, 2시간 안에 10번 움직이면 잘 지내는 것으로 봐요. 평소보다 눈에 띄게 줄면 병원에 연락하세요. (일반적인 기준 — 병원 안내가 우선)</div></div>
+    `<div class="note">보통 임신 28주 이후에 세고, 2시간 안에 10번을 기준으로 삼기도 해요. 횟수를 채웠어도 평소보다 줄면 다음 날까지 기다리지 말고 바로 병원에 연락하세요. (일반적인 기준 — 병원 안내가 우선)</div></div>
     <div class="card"><h2>기록 <small>${ks.length}개</small></h2>${ks.map(r => `<div class="row" data-act="kick-del" data-id="${h(r.id)}"><div class="mid"><div class="nm">${fmtD(iso(new Date(r.start)))} ${hm(r.start)}</div><div class="sub">${gaLabel(iso(new Date(r.start)))} · ${mmss(r.end - r.start)} 동안</div></div><div class="amt">${r.count}번</div></div>`).join('') || '<div class="empty">기록이 없어요</div>'}</div>`;
 }
 function vCon() {
@@ -914,9 +920,9 @@ function vCon() {
     const gaps = recent.slice(0, -1).map((c, i) => c.start - recent[i + 1].start), durs = recent.map(c => c.end - c.start), m = a => a.reduce((x, y) => x + y, 0) / a.length;
     avg = `<div class="kv"><span>최근 ${recent.length}번 평균 간격</span><b>${mmss(m(gaps))}</b></div><div class="kv"><span>평균 지속 시간</span><b>${mmss(m(durs))}</b></div>`;
   }
-  return `<div class="card"><h2>진통 재기</h2><div class="kick">${on ? `<div class="count" data-el="${on}">${mmss(Date.now() - on)}</div><div class="sub">진통 중…</div>` : `<div class="sub">배가 아프기 시작하면 누르세요</div>`}
+  return (ga() && ga().w < 37 ? `<div class="card" id="warn"><h2 class="bad">아직 37주 전이에요</h2><div>배가 규칙적으로 뭉치거나 아프면 간격을 재며 기다리지 말고 <b>바로 병원에 연락하세요.</b></div><div class="why"><b>왜?</b> 조산 신호일 수 있어서예요.</div></div>` : '') + `<div class="card"><h2>진통 재기</h2><div class="kick">${on ? `<div class="count" data-el="${on}">${mmss(Date.now() - on)}</div><div class="sub">진통 중…</div>` : `<div class="sub">배가 아프기 시작하면 누르세요</div>`}
       <button class="kickbtn ${on ? 'stop' : ''}" data-act="con-tap">${on ? '진통 끝' : '진통 시작'}</button></div>${avg}
-      <div class="note">간격 = 진통 시작부터 다음 진통 시작까지. 첫 출산은 보통 진통이 5분 간격으로 규칙적일 때, 양수가 새거나 출혈이 있으면 간격과 상관없이 바로 병원에 연락하세요. (일반적인 기준 — 병원에서 알려준 기준이 우선)</div></div>
+      <div class="note">간격 = 진통 시작부터 다음 진통 시작까지. 37주가 지났다면 첫 출산은 보통 진통이 5분 간격으로 규칙적일 때, 양수가 새거나 출혈이 있으면 간격과 상관없이 바로 병원에 연락하세요. (일반적인 기준 — 병원에서 알려준 기준이 우선)</div></div>
     <div class="card"><h2>기록 <small>${cs.length}개</small>${cs.length ? '<button class="add" data-act="con-clear">모두 지우기</button>' : ''}</h2>${cs.slice(0, 40).map((c, i) => `<div class="row"><div class="mid"><div class="nm">${fmtD(iso(new Date(c.start)))} ${hm(c.start)}</div>
       <div class="sub">지속 ${mmss(c.end - c.start)}${cs[i + 1] && c.start - cs[i + 1].start < 3600000 ? ' · 간격 ' + mmss(c.start - cs[i + 1].start) : ''}</div></div></div>`).join('') || '<div class="empty">기록이 없어요</div>'}</div>`;
 }
@@ -971,7 +977,8 @@ function vSet() {
       <li>태아 발달(4~29주): MSD 매뉴얼 일반인용 「태아 발달 단계」</li><li>진료 간격·임신성 당뇨 검사·예방접종·엽산: MSD 매뉴얼 일반인용 「임신 중 치료」</li>
       <li>권장 체중 증가 기준: 일본산부인과학회 2021 · 중국 국가표준 2022 · 미국 IOM 2009 (기준값·계산 방식은 '주수별 체중 가이드' 앱 v1.3.1에서 옮김)</li><li>태아 체중: Hadlock 50백분위 · 태반·양수, 자궁·유방·혈액·체액 증가량: Hytten</li><li>임신성 당뇨 검사 시기: 서울아산병원 「임신성 당뇨검사」</li>
       <li>기형아 검사·정밀 초음파·GBS 검사 시기: 닥터나우 건강정보 「산전검사 시기와 항목」</li>
-      <li>아기 크기 비유·길이·무게, 엄마 몸 변화·할 일 문구, 위험 증상, 태동·진통 기준, 체크리스트: 앱 제작 시 Claude가 일반 지식으로 작성 (외부 자료로 검증하지 않은 참고값)</li></ul>
+      <li>증상 원인·할 일 이유: 논문 초록(PubMed)과 영국 NHS 안내 (주별 안내 맨 아래 '근거 자료'에 링크, 2026-12-25 확인). 자료 표시가 없는 이유는 일반 의학 지식</li>
+      <li>아기 무게: 체중 가이드와 같은 Hadlock 50백분위</li><li>아기 크기 비유·길이, 엄마 몸 변화·할 일 문구, 위험 증상, 태동·진통 기준, 체크리스트: 앱 제작 시 Claude가 일반 지식으로 작성 (외부 자료로 검증하지 않은 참고값)</li></ul>
       <div class="note">이 앱은 의료 기기가 아니에요. 진단·치료 판단은 담당 의사와 상의하세요. (2026-11-17 확인)</div></div>
     <div class="sub" style="text-align:center">열달노트 v${APP_VERSION} · 기록은 이 폰${sc ? '과 공유 저장소' : ''}에 저장돼요</div>`;
 }
@@ -1048,7 +1055,8 @@ view.addEventListener('click', async e => {
   if (a === 'go-cal') { location.hash = '#/cal'; return; }
   if (a === 'go-weight') { UI.rec = 'weight'; location.hash = '#/rec'; return render(); }
   if (a === 'std') { await put('profile', { ...prof(), id: 'main', std: id }); return render(); }
-  if (a === 'w-today') { const g = ga(); return setSelW(g.days / 7); }
+  if (a === 'warn-go') return $('#warn').scrollIntoView();
+  if (a === 'w-today') { UI.selW = null; return updSel(); }
   if (a === 'w-text') return shareSummaryText();
   if (a === 'w-img') return shareSummaryImage();
   if (a === 'bd-import') { const o = await readBaekdoLocal(); if (!o || !o.logs.length) return toast('이 폰의 체중 가이드 앱에 기록이 없어요. 체중 가이드 백업 파일은 "백업 파일 불러오기"로 넣을 수 있어요'); return runBaekdoImport(o); }

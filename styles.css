@@ -141,5 +141,25 @@ ul.plain li{margin:3px 0}
 #daily h2 small{margin-left:6px;margin-right:auto}
 /* 아침·저녁 한 번에 체크 (v1.2.2) */
 .dslot{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.dall{font:inherit;font-size:13px;font-weight:700;color:#fff;background:var(--acc);border:0;border-radius:999px;padding:7px 12px;min-height:34px;white-space:nowrap;cursor:pointer}
+.dall{font:inherit;font-size:13px;font-weight:700;color:var(--accd);background:var(--acc);border:0;border-radius:999px;padding:7px 12px;min-height:44px;white-space:nowrap;cursor:pointer}
 .dall.off{background:var(--line);color:var(--sub)}
+/* 원인·이유 설명 (v1.2.6) */
+.why{font-size:14px;line-height:1.6;margin-top:8px;padding-left:10px;border-left:2px solid var(--line);color:var(--sub)}
+.why b{color:var(--tx)}
+.row .why{font-weight:400;margin-top:4px}
+.refs summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:700}
+.refs a{color:var(--blue);display:inline-block;padding:8px 0}
+body{word-break:keep-all;overflow-wrap:break-word}
+#warn{border-color:var(--bad);scroll-margin-top:72px}
+#warn li{font-weight:700}
+#warn li+li{margin-top:14px}
+#warn .why{margin-top:3px;font-weight:400}
+.why.alert{border-left-color:var(--bad);color:var(--tx)}
+.why.alert b{color:var(--bad)}
+.row:has(.why){align-items:flex-start}
+.row:has(.why) .chk{margin-top:-3px}
+.refs{margin-top:12px}
+.refs summary{justify-content:space-between}
+.refs summary::after{content:"펼치기 ▾";color:var(--acc);font-size:13px}
+.refs[open] summary::after{content:"접기 ▴"}
+.chip,.pick button,.btn.sm,.slrow input[type=range]{min-height:44px}
