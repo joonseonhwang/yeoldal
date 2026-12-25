@@ -3,7 +3,7 @@
 // 기록은 이 기기의 IndexedDB에 저장한다. '부부 공유'를 켠 경우에만 사용자가 만든 Firebase 실시간 데이터베이스로 기록을 보낸다.
 // 주별 안내·검사 시기 내용과 그 출처는 data.js 참고.
 'use strict';
-const APP_VERSION = '1.2.6';
+const APP_VERSION = '1.3.0';
 const DB_NAME = 'yeoldal-note';
 const STORES = ['profile', 'weights', 'events', 'diary', 'kicks', 'contractions', 'checks'];
 const DAY = 86400000;
@@ -352,12 +352,15 @@ function editEvent(r, init) {
     onSave: o => put('events', o), onDelete: r && (() => del('events', r.id)),
   });
 }
+// 임신 중 고혈압 기준 140/90 이상 [웹: https://pubmed.ncbi.nlm.nih.gov/25622379/]
+const bpHigh = s => { const [a, b] = s.split('/').map(Number); return a >= 140 || b >= 90; };
+const bpHtml = s => `혈압 <b class="${bpHigh(s) ? 'bad' : ''}">${h(s)}</b>${bpHigh(s) ? ' · <b class="bad">높아요. 바로 병원에 연락하세요</b>' : ''}`;
 function editDiary(r) {
   openForm({
     title: r ? '일기 수정' : '오늘의 기록', value: r || { date: iso(), mood: '', symptoms: [] },
     fields: [{ key: 'date', label: '날짜', type: 'date' }, { key: 'mood', label: '컨디션', type: 'pick1', options: MOODS },
-      { key: 'symptoms', label: '증상', type: 'pick', options: SYMPTOMS }, { key: 'memo', label: '메모', type: 'textarea', ph: '오늘 있었던 일, 병원에서 들은 말…' }],
-    check: o => !o.date ? '날짜를 입력하세요' : !(o.mood || o.symptoms.length || o.memo) ? '내용을 입력하세요' : '',
+      { key: 'symptoms', label: '증상', type: 'pick', options: SYMPTOMS }, { key: 'bp', label: '혈압 (위/아래, 선택)', ph: '예: 115/75' }, { key: 'memo', label: '메모', type: 'textarea', ph: '오늘 있었던 일, 병원에서 들은 말…' }],
+    check: o => !o.date ? '날짜를 입력하세요' : o.bp && !/^\d{2,3}\/\d{2,3}$/.test(o.bp) ? '혈압은 115/75처럼 적어 주세요' : !(o.mood || o.symptoms.length || o.memo || o.bp) ? '내용을 입력하세요' : '',
     onSave: o => put('diary', o), onDelete: r && (() => del('diary', r.id)),
   });
 }
@@ -371,6 +374,16 @@ function editCheck(r) {
   });
 }
 const EDIT = { weights: editWeight, events: editEvent, diary: editDiary, checks: editCheck };
+// 진료 때 물어볼 것: checks 저장소의 { kind:'ask', title, done } — 기존 기록은 그대로 두고 새 기록만 더한다(백업·부부 공유 자동 포함)
+const asks = () => S.checks.filter(c => c.kind === 'ask').sort((a, b) => a.done - b.done);
+function editAsk(r) {
+  openForm({
+    title: r ? '질문 수정' : '진료 때 물어볼 것', value: r || { kind: 'ask', done: false },
+    fields: [{ key: 'title', label: '질문', type: 'textarea', ph: '예: 발이 붓는데 괜찮은가요?' }, { key: 'answer', label: '의사 선생님 답변', type: 'textarea' }],
+    check: o => o.title ? '' : '내용을 입력하세요',
+    onSave: o => put('checks', o), onDelete: r && (() => del('checks', r.id)),
+  });
+}
 const ck = id => S.checks.find(c => c.id === id);
 const toggleCheck = id => put('checks', { ...(ck(id) || { id }), done: !ck(id)?.done });
 
@@ -618,7 +631,7 @@ function vHome() {
   const next = S.events.filter(e => !e.done && e.date >= today).sort(sortEv).slice(0, 3);
   const nowEx = EXAMS.filter(x => examState(x).st === 'now' && !ck(x.id)?.done);
   o += `<div class="card"><h2>다가오는 일정 <button class="add" data-act="ev-add">＋ 추가</button></h2>${next.map(evRow).join('') || '<div class="empty">등록된 일정이 없어요</div>'}
-    ${nowEx.map(x => `<div class="row" data-act="go-cal"><div class="mid"><div class="nm">${h(x.name)}</div><div class="sub"><span class="tag now">지금 시기</span>${examState(x).range}</div></div></div>`).join('')}</div>`;
+    <button class="btn" data-act="go-visit">진료용 한 장 요약 ›</button>${nowEx.map(x => `<div class="row" data-act="go-cal"><div class="mid"><div class="nm">${h(x.name)}</div><div class="sub"><span class="tag now">지금 시기</span>${examState(x).range}</div></div></div>`).join('')}</div>`;
   const ws = [...S.weights].sort((a, b) => a.date.localeCompare(b.date)), last = ws[ws.length - 1], gd = guide();
   const lw = last && (dnum(last.date) - lmpNum()) / 7, lst = gd && last && lw >= 0 && lw <= 42 ? statusOf(Number(last.kg), lw, gd.base, gd.c) : null;
   const tr = gd && g.days > 0 && g.days <= 280 ? range(g.days / 7, gd.c) : null;
@@ -667,7 +680,7 @@ function chartSvg(gd, logs, cw) {
   gx = { x, y, base, c };
   let o = `<svg class="chart" id="wchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="주수별 권장 체중 그래프 (눌러서 주수 선택)">`;
   o += `<rect x="${f1(x(13))}" y="${pt}" width="${f1(x(27) - x(13))}" height="${H - pt - pb}" fill="#ffffff" fill-opacity=".04"/>`;
-  [[0, 13, '1분기'], [13, 27, '2분기'], [27, 40, '3분기']].forEach(t => { o += `<text x="${f1((x(t[0]) + x(t[1])) / 2)}" y="${pt - 8}" text-anchor="middle">${t[2]}</text>`; });
+  [[0, 13, '초기'], [13, 27, '중기'], [27, 40, '후기']].forEach(t => { o += `<text x="${f1((x(t[0]) + x(t[1])) / 2)}" y="${pt - 8}" text-anchor="middle">${t[2]}</text>`; });
   for (let k = lo; k <= hi; k += step) o += `<line x1="${pl}" x2="${W - pr}" y1="${f1(y(k))}" y2="${f1(y(k))}" stroke="#383146" stroke-width=".8"/><text x="${pl - 5}" y="${f1(y(k) + 3.5)}" text-anchor="end">${k}</text>`;
   [0, 10, 20, 30, 40].forEach(w => { o += `<text x="${f1(x(w))}" y="${H - pb + 17}" text-anchor="middle">${w}주</text>`; });
   const up = [], dn = [], mid = [];
@@ -847,9 +860,9 @@ async function shareSummaryImage() {
   const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   toast('이미지를 저장했어요');
 }
-function shareSummaryText() {
-  const t = summaryText(); if (!t) return;
-  showSheet(`<h3>카톡용 요약</h3><div class="code">${h(t)}</div><button class="btn pri" data-a="send">보내기 (카톡 등)</button><button class="btn" data-a="copy">복사</button><button class="btn" data-a="x">닫기</button>`);
+function shareSummaryText() { const t = summaryText(); if (t) shareText('카톡용 요약', t); }
+function shareText(title, t) {
+  showSheet(`<h3>${title}</h3><div class="code">${h(t)}</div><button class="btn pri" data-a="send">보내기 (카톡 등)</button><button class="btn" data-a="copy">복사</button><button class="btn" data-a="x">닫기</button>`);
   sheet.onclick = e => { const b = e.target.closest('[data-a]')?.dataset.a;
     if (b === 'copy') copyText(t); else if (b === 'send') navigator.share ? navigator.share({ text: t }).catch(() => {}) : copyText(t); else if (b === 'x') closeSheet(); };
 }
@@ -900,7 +913,7 @@ async function runBaekdoImport(o) {
 function diaryList() {
   const a = [...S.diary].sort((x, y) => y.date.localeCompare(x.date)).filter(r => !UI.q || match([r.date, r.mood, (r.symptoms || []).join(' '), r.memo].join(' '), UI.q));
   return `<div class="card">${a.map(r => `<div class="row" data-act="edit" data-store="diary" data-id="${h(r.id)}"><div class="mid"><div class="nm">${fmtD(r.date)} <span class="sub">${gaLabel(r.date)}</span></div>
-    <div class="sub">${r.mood ? `<span class="tag now">${h(r.mood)}</span>` : ''}${(r.symptoms || []).map(x => `<span class="tag">${h(x)}</span>`).join('')}</div>${r.memo ? `<div style="white-space:pre-line;overflow-wrap:anywhere">${h(r.memo)}</div>` : ''}</div></div>`).join('') || '<div class="empty">기록이 없어요</div>'}</div>`;
+    <div class="sub">${r.mood ? `<span class="tag now">${h(r.mood)}</span>` : ''}${(r.symptoms || []).map(x => `<span class="tag">${h(x)}</span>`).join('')}</div>${r.bp ? `<div class="sub">${bpHtml(r.bp)}</div>` : ''}${r.memo ? `<div style="white-space:pre-line;overflow-wrap:anywhere">${h(r.memo)}</div>` : ''}</div></div>`).join('') || '<div class="empty">기록이 없어요</div>'}</div>`;
 }
 const vDiary = () => `<input class="search" id="q" type="search" placeholder="검색 (초성 가능: ㅂㅁㅊ)" value="${h(UI.q)}"><div id="dlist">${diaryList()}</div>`;
 function vKick() {
@@ -922,7 +935,7 @@ function vCon() {
   }
   return (ga() && ga().w < 37 ? `<div class="card" id="warn"><h2 class="bad">아직 37주 전이에요</h2><div>배가 규칙적으로 뭉치거나 아프면 간격을 재며 기다리지 말고 <b>바로 병원에 연락하세요.</b></div><div class="why"><b>왜?</b> 조산 신호일 수 있어서예요.</div></div>` : '') + `<div class="card"><h2>진통 재기</h2><div class="kick">${on ? `<div class="count" data-el="${on}">${mmss(Date.now() - on)}</div><div class="sub">진통 중…</div>` : `<div class="sub">배가 아프기 시작하면 누르세요</div>`}
       <button class="kickbtn ${on ? 'stop' : ''}" data-act="con-tap">${on ? '진통 끝' : '진통 시작'}</button></div>${avg}
-      <div class="note">간격 = 진통 시작부터 다음 진통 시작까지. 37주가 지났다면 첫 출산은 보통 진통이 5분 간격으로 규칙적일 때, 양수가 새거나 출혈이 있으면 간격과 상관없이 바로 병원에 연락하세요. (일반적인 기준 — 병원에서 알려준 기준이 우선)</div></div>
+      <div class="note">간격 = 진통 시작부터 다음 진통 시작까지. 37주가 지났다면 첫 출산은 보통 진통이 5분 간격으로 규칙적일 때, 양수가 새거나 출혈이 있으면 간격과 상관없이 바로 병원에 연락하세요. 출산한 적이 있으면 더 빨리 진행될 수 있으니 연락할 때를 미리 병원에 물어보세요. (일반적인 기준 — 병원에서 알려준 기준이 우선)</div></div>
     <div class="card"><h2>기록 <small>${cs.length}개</small>${cs.length ? '<button class="add" data-act="con-clear">모두 지우기</button>' : ''}</h2>${cs.slice(0, 40).map((c, i) => `<div class="row"><div class="mid"><div class="nm">${fmtD(iso(new Date(c.start)))} ${hm(c.start)}</div>
       <div class="sub">지속 ${mmss(c.end - c.start)}${cs[i + 1] && c.start - cs[i + 1].start < 3600000 ? ' · 간격 ' + mmss(c.start - cs[i + 1].start) : ''}</div></div></div>`).join('') || '<div class="empty">기록이 없어요</div>'}</div>`;
 }
@@ -932,7 +945,7 @@ const vRec = () => `<div class="chips">${Object.entries(RECS).map(([k, v]) => `<
 /* ---------- 일정 ---------- */
 function vCal() {
   const today = iso(), up = S.events.filter(e => e.date >= today && !e.done).sort(sortEv), past = S.events.filter(e => e.date < today || e.done).sort((a, b) => sortEv(b, a));
-  let o = `<div class="card"><h2>다가오는 일정 <small>${up.length}개</small></h2>${up.map(evRow).join('') || '<div class="empty">오른쪽 위 ＋ 버튼으로 검진·검사 일정을 넣으세요</div>'}</div>`;
+  let o = `<div class="card"><h2>다가오는 일정 <small>${up.length}개</small></h2>${up.map(evRow).join('') || '<div class="empty">오른쪽 위 ＋ 버튼으로 검진·검사 일정을 넣으세요</div>'}<button class="btn" data-act="go-visit">진료용 한 장 요약 ›</button></div>`;
   o += `<div class="card"><h2>권장 검사·접종 시기</h2>${EXAMS.map(x => { const e = examState(x), on = ck(x.id)?.done;
     return `<div class="row ${on ? 'done' : ''}">${chkBtn(on, 'check', x.id)}<div class="mid"><div class="nm">${h(x.name)}</div>
       <div class="sub">${e.st && !on ? `<span class="tag ${e.st}">${ST_TXT[e.st]}</span>` : ''}${e.range}</div><div class="sub">${h(x.desc)}</div></div>
@@ -983,15 +996,54 @@ function vSet() {
     <div class="sub" style="text-align:center">열달노트 v${APP_VERSION} · 기록은 이 폰${sc ? '과 공유 저장소' : ''}에 저장돼요</div>`;
 }
 
+/* ---------- 진료용 한 장 요약 ---------- */
+// 최근 4주 증상별 횟수 [[증상, 횟수, 마지막 날짜]] — 많은 순
+function recentSymptoms() {
+  const from = iso(new Date(Date.now() - 28 * DAY)), m = {};
+  S.diary.filter(d => d.date >= from && d.date <= iso()).forEach(d => (d.symptoms || []).forEach(s => { const x = m[s] ||= [s, 0, '']; x[1]++; if (d.date > x[2]) x[2] = d.date; }));
+  return Object.values(m).sort((a, b) => b[1] - a[1]);
+}
+function visitData() {
+  const p = prof(), g = ga(), gd = guide(), ls = wlogs(), last = ls[ls.length - 1], prev = ls[ls.length - 2], kick = [...S.kicks].sort((a, b) => b.start - a.start)[0];
+  const w = [];
+  if (p.preWeight > 0) w.push(['임신 전', `${kg1(p.preWeight)}kg${gd ? ` (BMI ${kg1(gd.bmi)})` : ''}`]);
+  if (last) {
+    w.push([`최근 ${fmtD(last.date)} · ${wd(last.w)}`, `${kg1(last.kg)}kg${p.preWeight > 0 ? ` (임신 전 ${sg(last.kg - p.preWeight)})` : ''}`]);
+    if (prev) w.push([`직전 ${fmtD(prev.date)}보다`, `${sg(last.kg - prev.kg)}kg`]);
+    if (gd) { const r = range(Math.min(last.w, 40), gd.c); w.push([`그 주 권장 (${STDS[stdKey()].name})`, `${kg1(gd.base + r[0])}~${kg1(gd.base + r[1])}kg · ${statusOf(last.kg, last.w, gd.base, gd.c).txt}`]); }
+  }
+  const bp = S.diary.filter(d => d.bp).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
+  return { p, g, gd, ls, w, bp, daily: dailyItems().map(i => i.name).join(', '), sym: recentSymptoms().map(s => [s[0], `${s[1]}일 · 마지막 ${fmtD(s[2])}`]),
+    kick: kick ? `${fmtD(iso(new Date(kick.start)))} · ${mmss(kick.end - kick.start)} 동안 ${kick.count}번` : '',
+    next: S.events.filter(e => !e.done && e.date >= iso()).sort(sortEv)[0] };
+}
+function vVisit() {
+  if (!prof().dueDate) return `<div class="card"><div class="empty">출산 예정일을 먼저 입력하세요</div><button class="btn pri" data-act="profile">기본 정보 입력</button></div>`;
+  const v = visitData(), qs = asks(), kv = a => a.map(x => `<div class="kv"><span>${h(x[0])}</span><b>${h(x[1])}</b></div>`).join(''), cw = v.g.days >= 0 && v.g.days <= 280 ? v.g.days / 7 : null;
+  return `<div class="card hero"><div class="sub">${fmtD(iso())} 기준</div><div class="big">${gaLabel(iso()) || '임신 전'}</div><div class="sub">출산 예정일 ${h(v.p.dueDate)}${v.next ? ` · 다음 일정 ${fmtD(v.next.date)} ${h(v.next.title)}` : ''}</div></div>
+    <div class="card"><h2>물어볼 것 <button class="add" data-act="ask-add">＋ 추가</button></h2>${qs.map(q => `<div class="row ${q.done ? 'done' : ''}">${chkBtn(q.done, 'check', q.id)}<div class="mid" data-act="ask-edit" data-id="${h(q.id)}"><div class="nm" style="white-space:pre-line">${h(q.title)}</div>${q.answer ? `<div class="sub" style="white-space:pre-line">답변: ${h(q.answer)}</div>` : ''}</div></div>`).join('') || '<div class="empty">궁금한 게 생기면 그때그때 적어 두세요</div>'}</div>
+    <div class="card"><h2>몸무게</h2>${kv(v.w) || '<div class="empty">아직 기록이 없어요</div>'}${v.gd && v.ls.length ? chartSvg(v.gd, v.ls, cw).replace(' id="wchart"', '').replace(' (눌러서 주수 선택)', '').replace('<g id="wcur"></g>', '') + '<div class="note">파란 띠: 권장 범위 · 분홍 점: 내 기록<br>권장은 일반 기준이에요. 벗어났다고 혼자 식사량을 바꾸지 말고 진료 때 상의하세요. 담당 의사가 정한 목표가 우선이에요.</div>' : ''}</div>
+    <div class="card"><h2>최근 혈압</h2>${v.bp.map(d => `<div class="sub">${fmtD(d.date)} · ${bpHtml(d.bp)}</div>`).join('') || '<div class="empty">일기에 혈압을 적으면 여기에 모여요</div>'}</div>
+    <div class="card"><h2>최근 4주 증상</h2>${kv(v.sym) || '<div class="empty">일기에 적은 증상이 없어요</div>'}${v.kick ? `<div class="lbl">최근 태동 세기</div><div>${v.kick}</div>` : ''}<div class="lbl">매일 챙기는 것 (영양제 등)</div><div>${h(v.daily) || '없음'}</div></div>
+    <button class="btn pri" data-act="visit-text">글로 보내기·복사</button>
+    <div class="note" style="padding:0 4px 8px">직접 적은 기록을 모은 것이고 진단이 아니에요. 일기 메모는 넣지 않았어요.</div>`;
+}
+function visitText() {
+  const v = visitData(), qs = asks().filter(q => !q.done), L = [`[진료용 요약] ${iso()} · ${gaLabel(iso()) || '임신 전'}`, `출산 예정일 ${v.p.dueDate}`];
+  const sec = (t, a) => { if (a.length) L.push('', t, ...a.map(x => '· ' + x)); };
+  sec('물어볼 것', qs.map(q => q.title)); sec('몸무게', v.w.map(x => x.join(': '))); sec('최근 혈압', v.bp.map(d => `${fmtD(d.date)}: ${d.bp}`)); sec('최근 4주 증상', v.sym.map(x => x.join(': '))); sec('최근 태동 세기', v.kick ? [v.kick] : []); sec('매일 챙기는 것', v.daily ? [v.daily] : []);
+  return L.join('\n');
+}
+
 /* ---------- 라우팅·렌더 ---------- */
-const VIEWS = { home: ['열달노트', vHome], week: ['주별 안내', vWeek], rec: ['기록', vRec], cal: ['일정', vCal], chk: ['체크리스트', vChk], set: ['설정', vSet] };
+const VIEWS = { home: ['열달노트', vHome], week: ['주별 안내', vWeek], rec: ['기록', vRec], cal: ['일정', vCal], chk: ['체크리스트', vChk], set: ['설정', vSet], visit: ['진료용 요약', vVisit] };
 const TOP = { home: () => '<a class="ghost" href="#/set">⚙ 설정</a>', rec: () => UI.rec === 'weight' ? '<button data-top="w">＋ 몸무게</button>' : UI.rec === 'diary' ? '<button data-top="d">＋ 일기</button>' : '',
   cal: () => '<button data-top="e">＋ 일정</button>', chk: () => '<button data-top="c">＋ 항목</button>' };
 function route() { const r = location.hash.replace(/^#\//, ''); return VIEWS[r] ? r : 'home'; }
 function render() {
   const r = route(), [title, fn] = VIEWS[r];
   $('#title').textContent = title;
-  document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === r));
+  document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === (r === 'visit' ? 'cal' : r)));
   $('#topact').innerHTML = TOP[r] ? TOP[r]() : '';
   const y = scrollY, q = document.activeElement?.id === 'q';
   view.innerHTML = fn(); if (r === 'rec' && UI.rec === 'weight') updSel(); scrollTo(0, y);
@@ -1055,6 +1107,10 @@ view.addEventListener('click', async e => {
   if (a === 'go-cal') { location.hash = '#/cal'; return; }
   if (a === 'go-weight') { UI.rec = 'weight'; location.hash = '#/rec'; return render(); }
   if (a === 'std') { await put('profile', { ...prof(), id: 'main', std: id }); return render(); }
+  if (a === 'ask-add') return editAsk();
+  if (a === 'ask-edit') return editAsk(ck(id));
+  if (a === 'go-visit') { location.hash = '#/visit'; return; }
+  if (a === 'visit-text') return shareText('진료용 요약', visitText());
   if (a === 'warn-go') return $('#warn').scrollIntoView();
   if (a === 'w-today') { UI.selW = null; return updSel(); }
   if (a === 'w-text') return shareSummaryText();
@@ -1115,5 +1171,5 @@ setInterval(() => notifyCheck(), 60000);
   if (S.meta.notify?.on && 'Notification' in window && Notification.permission === 'granted')
     Promise.all([within(periodicOn(), 10000, S.meta.notify.bg), within(pushOn(), 15000, S.meta.notify.push)]).then(([bg, push]) => { if (bg !== S.meta.notify.bg || push !== S.meta.notify.push) setMeta('notify', { ...S.meta.notify, bg, push }).then(() => route() === 'set' && render()); });
   setTimeout(notifyCheck, 1500);
-  window.X = { dailyOn, within, S, R, UI, guide, range, statusOf, comp, pregKg, wlogs, stdKey, autoKey, summaryText, makeSummaryImage, importBaekdo, readBaekdoLocal, importData, clearAll, backupObj, loadAll, render, match, put, del, setMeta, ga, syncConnect, syncStart, syncKey, parseKey, get syncState() { return syncState; }, dailyItems, dailyTime, dailyMissing, toggleDaily, slotAll, ddDone, dailyIcs, notifyCheck, pushOn, pushOff, VAPID_PUBLIC, APP_VERSION };
+  window.X = { dailyOn, within, S, R, UI, guide, range, statusOf, comp, pregKg, wlogs, stdKey, autoKey, summaryText, visitText, makeSummaryImage, importBaekdo, readBaekdoLocal, importData, clearAll, backupObj, loadAll, render, match, put, del, setMeta, ga, syncConnect, syncStart, syncKey, parseKey, get syncState() { return syncState; }, dailyItems, dailyTime, dailyMissing, toggleDaily, slotAll, ddDone, dailyIcs, notifyCheck, pushOn, pushOff, VAPID_PUBLIC, APP_VERSION };
 })();
