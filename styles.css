@@ -167,3 +167,8 @@ body{word-break:keep-all;overflow-wrap:break-word}
 #daily{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:12px}
 #daily>*{grid-column:1/-1}
 #daily>.row{grid-column:auto;min-height:48px}
+/* 주수 입력 → 예상 몸무게 (v1.4.0) */
+.wnum{display:flex;align-items:center;gap:10px;margin-top:10px;font-weight:700}
+.wnum input{width:84px;min-height:44px;font:inherit;font-size:18px;text-align:center;background:var(--bg);color:var(--tx);border:1px solid var(--blue);border-radius:12px}
+.wnum .sub{font-weight:400}
+#wpred{margin-top:10px}

@@ -3,7 +3,7 @@
 // 기록은 이 기기의 IndexedDB에 저장한다. '부부 공유'를 켠 경우에만 사용자가 만든 Firebase 실시간 데이터베이스로 기록을 보낸다.
 // 주별 안내·검사 시기 내용과 그 출처는 data.js 참고.
 'use strict';
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.4.0';
 const DB_NAME = 'yeoldal-note';
 const STORES = ['profile', 'weights', 'events', 'diary', 'kicks', 'contractions', 'checks'];
 const DAY = 86400000;
@@ -705,7 +705,14 @@ function chartSvg(gd, logs, cw) {
 }
 // 선택 주수에 따라 바뀌는 부분. UI.selW가 null이면 오늘(소수, 21주 5일 = 21.71), 직접 고르면 정수
 const todayW = () => { const g = ga(); return g && g.days >= 0 && g.days <= 294 ? Math.min(40, g.days / 7) : 20; };
-function updSel() {
+// '35.6' = 35주 6일 (소수점 뒤는 일, 0~6). 40주까지, 아니면 null
+function parseWeek(s) { const m = /^(\d{1,2})(?:[.,]([0-6])?)?$/.exec(s.trim()), w = m && (m[1] * 7 + Number(m[2] || 0)) / 7; return m && w <= 40 ? w : null; }
+// 예상 몸무게: 그 주수 직전 기록에서 권장 중앙값과 같은 속도로 늘 때. 앞선 기록이 없으면 권장 중앙값
+function predictKg(w) {
+  const { base, c } = guide(), mid = x => { const r = range(Math.min(x, 40), c); return (r[0] + r[1]) / 2; }, l = wlogs().filter(l => l.w <= w + 1e-9).pop();
+  return { kg: l ? l.kg + mid(w) - mid(l.w) : base + mid(w), from: l };
+}
+function updSel(typed) {
   const gd = guide(); if (!gd || !gx || !$('#wcur')) return;
   const { base, c } = gd, w = UI.selW ?? todayW(), r = range(w, c), md = (r[0] + r[1]) / 2, { x, y } = gx, lab = w % 1 ? wd(w) : w + '주';
   const cx = x(w), yU = y(base + r[1]), yL = y(base + r[0]), yM = y(base + md), right = w < 30, bw = 66, g = ga(), cw = g && g.days >= 0 && g.days <= 294 ? g.days / 7 : null;
@@ -716,6 +723,9 @@ function updSel() {
     <rect x="${f1(bx)}" y="${f1(by)}" width="${bw}" height="18" rx="9" fill="#8fb8ff"/><text x="${f1(bx + bw / 2)}" y="${f1(by + 13)}" text-anchor="middle" style="fill:#15121a;font-weight:700">중앙 ${kg1(base + md)}</text>`;
   $('#wsel').innerHTML = `<div class="sub">${lab} 권장 체중</div><div class="big">${kg1(base + r[0])} ~ ${kg1(base + r[1])} kg</div><div class="sub">임신 전 +${kg1(r[0])}~${kg1(r[1])}kg · 중앙 ${kg1(base + md)}kg</div>`;
   $('#wsl').value = Math.floor(w);
+  if (!typed) $('#wnum').value = `${Math.floor(w + 1e-9)}.${Math.round(w * 7) % 7}`;
+  const pk = predictKg(w);
+  $('#wpred').innerHTML = `<div class="sub">${wd(w)} 예상 몸무게</div><div class="big">${kg1(pk.kg)} kg</div><div class="sub">${pk.from ? `${wd(pk.from.w)} 기록 ${kg1(pk.from.kg)}kg에서 권장 속도로 늘 때` : '기록이 없어 권장 중앙값으로 계산'}</div>`;
   $('#wtoday').classList.toggle('on', cw != null && w === Math.min(40, cw));
   const logs = wlogs(), l = logs.filter(l => Math.min(40, Math.floor(l.w)) === Math.floor(w)).pop(), prev = logs.filter(l => l.w < w).pop();
   let s1 = `<span class="sub">이 주수에는 기록이 없어요${prev ? ` · 직전 기록 ${wd(prev.w)} ${kg1(prev.kg)}kg` : ''}</span>`, s2 = '';
@@ -758,6 +768,8 @@ function vWeight() {
       <div><span>출산 무렵 목표</span><b>${kg1(base + c.total[0])}~${kg1(base + c.total[1])}</b><small>kg</small></div></div>
     <div class="card"><div id="wsel"></div>${chartSvg(gd, ls, cw)}
       <div class="slrow"><input type="range" id="wsl" min="0" max="40" step="1" value="${Math.floor(UI.selW ?? todayW())}" aria-label="주수 선택">${cw != null && cw <= 40 ? `<button class="btn sm" id="wtoday" data-act="w-today">오늘</button>` : '<span id="wtoday"></span>'}</div>
+      <label class="wnum">주수 입력 <input id="wnum" type="text" inputmode="decimal" maxlength="4" autocomplete="off" aria-describedby="wnumh"><span class="sub" id="wnumh">35.6 = 35주 6일</span></label>
+      <div id="wpred" aria-live="polite"></div>
       <div id="wst" class="wst"></div>
       <div class="note">그래프를 누르거나 밀면 주수를 고를 수 있어요 · 파란 띠: 권장 범위 · 분홍 점: 내 기록</div></div>
     <div class="card"><h2>무게 구성</h2><div id="wcomp"></div><div class="note">아기: Hadlock 50백분위 · 태반·양수, 자궁·유방·혈액·체액: Hytten 값. 순수 몸무게 = 기록 체중 − 임신으로 늘어난 무게(추정)</div></div>
@@ -1062,7 +1074,7 @@ $('#topact').addEventListener('click', e => {
   const t = e.target.closest('[data-top]')?.dataset.top;
   if (t === 'w') editWeight(); else if (t === 'd') editDiary(); else if (t === 'e') editEvent(); else if (t === 'c') editCheck();
 });
-view.addEventListener('input', e => { if (e.target.id === 'q') { UI.q = e.target.value; $('#dlist').innerHTML = diaryList(); } else if (e.target.id === 'wsl') setSelW(Number(e.target.value)); });
+view.addEventListener('input', e => { if (e.target.id === 'q') { UI.q = e.target.value; $('#dlist').innerHTML = diaryList(); } else if (e.target.id === 'wsl') setSelW(Number(e.target.value)); else if (e.target.id === 'wnum') { const w = parseWeek(e.target.value); if (w != null) { UI.selW = w; updSel(true); } else $('#wpred').innerHTML = '<div class="sub">0.0부터 40.0까지, 점 뒤에는 일(0~6)을 적어 주세요</div>'; } });
 // 그래프를 누르거나 옆으로 밀어 주수 선택 (세로로 밀면 화면 스크롤)
 let wdrag = false;
 view.addEventListener('pointerdown', e => { if (!e.target.closest('#wchart')) return; wdrag = true; setSelW(weekFromEvent(e)); });
@@ -1173,5 +1185,5 @@ setInterval(() => notifyCheck(), 60000);
   if (S.meta.notify?.on && 'Notification' in window && Notification.permission === 'granted')
     Promise.all([within(periodicOn(), 10000, S.meta.notify.bg), within(pushOn(), 15000, S.meta.notify.push)]).then(([bg, push]) => { if (bg !== S.meta.notify.bg || push !== S.meta.notify.push) setMeta('notify', { ...S.meta.notify, bg, push }).then(() => route() === 'set' && render()); });
   setTimeout(notifyCheck, 1500);
-  window.X = { dailyOn, within, S, R, UI, guide, range, statusOf, comp, pregKg, wlogs, stdKey, autoKey, summaryText, visitText, makeSummaryImage, importBaekdo, readBaekdoLocal, importData, clearAll, backupObj, loadAll, render, match, put, del, setMeta, ga, syncConnect, syncStart, syncKey, parseKey, get syncState() { return syncState; }, dailyItems, dailyTime, dailyMissing, toggleDaily, slotAll, ddDone, dailyIcs, notifyCheck, pushOn, pushOff, VAPID_PUBLIC, APP_VERSION };
+  window.X = { dailyOn, within, S, R, UI, guide, range, statusOf, comp, pregKg, wlogs, stdKey, autoKey, summaryText, parseWeek, predictKg, visitText, makeSummaryImage, importBaekdo, readBaekdoLocal, importData, clearAll, backupObj, loadAll, render, match, put, del, setMeta, ga, syncConnect, syncStart, syncKey, parseKey, get syncState() { return syncState; }, dailyItems, dailyTime, dailyMissing, toggleDaily, slotAll, ddDone, dailyIcs, notifyCheck, pushOn, pushOff, VAPID_PUBLIC, APP_VERSION };
 })();
